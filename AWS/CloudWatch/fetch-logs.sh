@@ -2,7 +2,8 @@
 
 set -o pipefail
 
-LOG_GROUP="cw-share-uatizmgmt-eks"
+# LOG_GROUP="cw-share-uatizmgmt-eks"
+LOG_GROUP="cwl-dash-intranet-EKS-logs"
 
 # Function to display usage
 usage() {
@@ -163,7 +164,7 @@ EOF
     echo "Query: $DEPLOY_QUERY"
     echo ""
     
-    DEPLOY_QUERY_ID=$(aws logs start-query \
+    DEPLOY_QUERY_ID=$(aws logs.start-query \
         --log-group-name "$LOG_GROUP" \
         --start-time "$start_epoch" \
         --end-time "$end_epoch" \
@@ -314,8 +315,8 @@ fi
 
 # Fixed filter pattern based on actual log stream structure
 read -r -d '' QUERY <<EOF
-fields @message
-| filter @logStream like "from-fluent-bit-kube.var.log.containers.${DEPLOYMENT_NAME}-"
+filter @logStream like 'from-fluent-bit-kube.var.log.containers.${DEPLOYMENT_NAME}'
+| fields @message
 | sort @timestamp asc
 EOF
 
@@ -328,17 +329,11 @@ QUERY_ID=$(aws logs start-query \
     --start-time "$START_EPOCH" \
     --end-time "$END_EPOCH" \
     --query-string "$QUERY" \
-    --output text --query 'queryId')
-
-if [ -z "$QUERY_ID" ]; then
-    echo "Error: failed to start query"
-    echo ""
-    echo "Try running with --check-retention to see log group information:"
-    echo "$0 --check-retention"
-    echo "Or run with --debug to troubleshoot:"
-    echo "$0 $DEPLOYMENT_NAME '$START_TIME_SGT' '$END_TIME_SGT' --debug"
+    --output text 2>&1) || {
+    echo "Error: Failed to start query"
+    echo "$QUERY_ID"
     exit 1
-fi
+}
 
 echo "Query ID: $QUERY_ID"
 echo "Waiting for query to complete..."
@@ -390,15 +385,17 @@ if [ "$TOTAL_RECORDS" -eq 0 ]; then
 fi
 
 echo "Processing results and generating CSV..."
-# echo "[Timestamp (SGT) STATUS],Message" > "$OUTPUT_FILE"
+echo "@message" > "$OUTPUT_FILE"
 
 PROCESSED=0
 echo "$QUERY_RESULT" | jq -c '.results[]' | while IFS= read -r row; do
     PROCESSED=$((PROCESSED + 1))
     MESSAGE=$(echo "$row" | jq -r '.[] | select(.field=="@message") | .value')
     
-    # MESSAGE_ESCAPED=$(printf '%s' "$MESSAGE" | sed 's/"/""/g')
-    printf '%s\n' "$MESSAGE" >> "$OUTPUT_FILE"
+    # Properly escape CSV: wrap in quotes and escape internal quotes
+    MESSAGE_ESCAPED=$(printf '%s' "$MESSAGE" | sed 's/"/""/g')
+    printf '"%s"\n' "$MESSAGE_ESCAPED" >> "$OUTPUT_FILE"
+    
     if [ $((PROCESSED % 100)) -eq 0 ]; then
         printf "\rProcessed: %d / %d records" "$PROCESSED" "$TOTAL_RECORDS"
     fi
