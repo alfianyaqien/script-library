@@ -1,0 +1,63 @@
+# ══════════════════════════════════════════════════════════════════════
+# GitLab CI/CD Pipeline: Push Notification for TSP → SHIPHATS Sync
+# ══════════════════════════════════════════════════════════════════════
+#
+# Place this file as `.gitlab-ci.yml` in your TSP GitLab repository.
+# It triggers automatically when code is pushed to deploy/prod-rel-* branches
+# and sends a Google Chat notification so the sync laptop picks it up.
+#
+# NOTE: This pipeline does NOT perform the sync itself because the
+#       CI runner has no network access to sgts.gitlab-dedicated.com.
+#       The actual sync is handled by sync-auto-detect.sh running on
+#       the licensed laptop via Windows Task Scheduler.
+#
+# Prerequisites:
+#   1. CI/CD Variable configured in GitLab → Settings → CI/CD → Variables:
+#      - GOOGLE_CHAT_WEBHOOK : Google Chat webhook URL for notifications
+#
+# ══════════════════════════════════════════════════════════════════════
+
+stages:
+  - notify
+
+# ── Variables ──────────────────────────────────────────────────────────
+variables:
+  SHIP_BRANCH: "r1/sync-prod"
+
+# ── Only trigger on deploy/prod-rel-* branches ────────────────────────
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^deploy\/prod-rel-\d{8}$/'
+      when: always
+    - when: never
+
+# ── Notify: New push detected ─────────────────────────────────────────
+notify-push-detected:
+  stage: notify
+  image: alpine:latest
+  script:
+    - apk add --no-cache curl
+    - |
+      echo "════════════════════════════════════════════════════════"
+      echo "Push detected on: $CI_COMMIT_BRANCH"
+      echo "  Repository : $CI_PROJECT_NAME"
+      echo "  Commit     : $CI_COMMIT_SHORT_SHA"
+      echo "  Message    : $CI_COMMIT_MESSAGE"
+      echo "  Author     : $CI_COMMIT_AUTHOR"
+      echo "════════════════════════════════════════════════════════"
+      echo ""
+      echo "The sync laptop scheduler will pick this up automatically."
+      echo "If urgent, run sync-auto-detect.sh --force on the laptop."
+
+      if [ -n "$GOOGLE_CHAT_WEBHOOK" ]; then
+        NOTIFY_MESSAGE="{\"text\": \" *[PROD] New Push Detected — Sync Pending* \\n\\n A new commit was pushed to TSP Gitlab. The sync laptop will process it on the next scheduled run. \\n\\n *repository*: \`${CI_PROJECT_NAME}\` \\n *branch*: \`${CI_COMMIT_BRANCH}\` \\n *commit*: \`${CI_COMMIT_SHORT_SHA}\` \\n *message*: \`${CI_COMMIT_MESSAGE}\` \\n *author*: \`${CI_COMMIT_AUTHOR}\` \\n *target*: \`${SHIP_BRANCH}\` \\n\\n _Run_ \`sync-auto-detect.sh --force\` _on the laptop for immediate sync._\"}"
+        curl -s -H 'Content-Type: application/json' \
+             -X POST "${GOOGLE_CHAT_WEBHOOK}" \
+             --data "${NOTIFY_MESSAGE}"
+        echo "Google Chat notification sent."
+      else
+        echo "GOOGLE_CHAT_WEBHOOK not configured. Skipping notification."
+        echo "The laptop scheduler will still detect and sync changes."
+      fi
+  tags:
+    - docker
